@@ -1,251 +1,434 @@
-import React, { useState } from 'react';
-import { QRCodeSVG } from 'qrcode.react'; // Updated import
+import React, { useState, useEffect } from 'react';
 
+// Reusable QR code generation function
+const generateQRCode = (containerId, data) => {
+  const container = document.getElementById(containerId);
+  if (!container || !window.QRCode) {
+    console.error(`Container element with ID ${containerId} not found or QR code library not loaded.`);
+    return;
+  }
+  if (!data) {
+    container.innerHTML = '';
+    return;
+  }
+  container.innerHTML = '';
+  try {
+    new window.QRCode(container, {
+      text: typeof data === 'string' ? data : JSON.stringify(data),
+      width: 256,
+      height: 256,
+      colorDark: '#000000',
+      colorLight: '#ffffff',
+      correctLevel: window.QRCode.CorrectLevel.H,
+    });
+  } catch (e) {
+    console.error('Failed to generate QR code:', e.message);
+  }
+};
+
+// Copy to clipboard function
+const copyToClipboard = (text) => {
+  const el = document.createElement('textarea');
+  el.value = text;
+  document.body.appendChild(el);
+  el.select();
+  document.execCommand('copy');
+  document.body.removeChild(el);
+  const messageBox = document.createElement('div');
+  messageBox.textContent = 'Copied to clipboard!';
+  messageBox.className = 'fixed bottom-5 left-1/2 -translate-x-1/2 bg-blue-500 text-white py-2 px-4 rounded-lg shadow-xl animate-fade-in-up';
+  document.body.appendChild(messageBox);
+  setTimeout(() => messageBox.remove(), 2000);
+};
+
+// Main App Component
 const App = () => {
-  // State for user input JWTs
-  const [inputInvoiceJwt, setInputInvoiceJwt] = useState('');
-  const [inputQrCodeJwt, setInputQrCodeJwt] = useState('');
-  // State for decoded data and UI status
-  const [invoiceData, setInvoiceData] = useState(null);
-  const [qrCodeData, setQrCodeData] = useState(null);
-  const [copiedMessage, setCopiedMessage] = useState('');
+  const [currentMode, setCurrentMode] = useState('decoder');
+  const [invoiceJwt, setInvoiceJwt] = useState('');
+  const [qrcodeJwt, setQrcodeJwt] = useState('');
+  const [decodedInvoiceData, setDecodedInvoiceData] = useState(null);
+  const [decodedQrCodeData, setDecodedQrCodeData] = useState(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-  // Helper function to decode JWT payload
+  // Decode JWT payload
   const decodeJwt = (token) => {
     if (!token) return null;
     try {
       const parts = token.split('.');
-      if (parts.length !== 3) throw new Error('Invalid JWT: Must have three parts (Header.Payload.Signature)');
-      
-      const base64Url = parts[1];
-      const base64 = base64Url.replace(/-/g, '+').replace(/_/g, '/');
-      const binaryString = atob(base64);
-      const bytes = new Uint8Array(binaryString.length);
-      for (let i = 0; i < binaryString.length; i++) {
-        bytes[i] = binaryString.charCodeAt(i);
+      if (parts.length !== 3) throw new Error('Invalid JWT');
+      const base64 = parts[1].replace(/-/g, '+').replace(/_/g, '/');
+      const decodedString = atob(base64)
+        .split('')
+        .filter((char) => {
+          const code = char.charCodeAt(0);
+          return (code >= 32 && code <= 126) || code === 10 || code === 13;
+        })
+        .join('');
+      let payload = JSON.parse(decodedString);
+      if (payload.data) {
+        try {
+          payload = JSON.parse(payload.data);
+        } catch (e) {
+          console.warn('Failed to parse nested data:', e.message);
+        }
       }
-      let decodedString = new TextDecoder().decode(bytes);
-      decodedString = decodedString.replace(/[\x00-\x1F\x7F-\x9F]+/g, ''); // Remove control characters
-      const payload = JSON.parse(decodedString);
-      return payload.data ? JSON.parse(payload.data) : payload;
+      payload.AddlDocDtls = Array.isArray(payload.AddlDocDtls) ? payload.AddlDocDtls : [];
+      payload.ExpDtls = typeof payload.ExpDtls === 'object' && payload.ExpDtls !== null ? payload.ExpDtls : {};
+      return payload;
     } catch (e) {
       console.error('Failed to decode JWT:', e.message);
       return null;
     }
   };
 
-  // Handle form submission to decode JWTs
-  const handleDecode = (e) => {
+  // Handle JWT decoding submission
+  const handleDecodeSubmit = (e) => {
     e.preventDefault();
     setLoading(true);
     setError('');
-    setInvoiceData(null);
-    setQrCodeData(null);
-
-    if (!inputInvoiceJwt && !inputQrCodeJwt) {
+    setDecodedInvoiceData(null);
+    setDecodedQrCodeData(null);
+    if (!invoiceJwt && !qrcodeJwt) {
       setError('Please provide at least one JWT to decode.');
       setLoading(false);
       return;
     }
-
-    let newError = '';
-    const invoiceResult = inputInvoiceJwt ? decodeJwt(inputInvoiceJwt) : null;
-    const qrCodeResult = inputQrCodeJwt ? decodeJwt(inputQrCodeJwt) : null;
-
-    if (inputInvoiceJwt && !invoiceResult) {
-      newError += 'Failed to decode Signed Invoice JWT. Please verify the token format.';
+    const invoiceData = invoiceJwt ? decodeJwt(invoiceJwt) : null;
+    const qrcodeData = qrcodeJwt ? decodeJwt(qrcodeJwt) : null;
+    if (invoiceJwt && !invoiceData) {
+      setError('Failed to decode Signed Invoice JWT.');
     }
-    if (inputQrCodeJwt && !qrCodeResult) {
-      newError += (newError ? ' ' : '') + 'Failed to decode QR Code JWT. Please verify the token format.';
+    if (qrcodeJwt && !qrcodeData) {
+      setError((prev) => (prev ? prev + ' ' : '') + 'Failed to decode QR Code JWT.');
     }
-
-    setInvoiceData(invoiceResult);
-    setQrCodeData(qrCodeResult);
-    setError(newError);
+    setDecodedInvoiceData(invoiceData);
+    setDecodedQrCodeData(qrcodeData);
     setLoading(false);
   };
 
-  // Copy text to clipboard
-  const copyToClipboard = (text) => {
-    navigator.clipboard.writeText(text)
-      .then(() => {
-        setCopiedMessage('Copied to clipboard!');
-        setTimeout(() => setCopiedMessage(''), 2000);
-      })
-      .catch((err) => console.error('Failed to copy:', err));
-  };
+  // UseEffect for QR code generation in Decoder mode
+  useEffect(() => {
+    if (currentMode === 'decoder' && decodedQrCodeData && qrcodeJwt) {
+      generateQRCode('qrcode-container', qrcodeJwt);
+    } else if (currentMode === 'decoder') {
+      generateQRCode('qrcode-container', null);
+    }
+  }, [currentMode, decodedQrCodeData, qrcodeJwt]);
 
-  return (
-    <div className="bg-gray-50 min-h-screen py-10 px-4 md:px-8 font-sans text-gray-800">
-      <div className="max-w-7xl mx-auto">
-        {/* Main Title */}
-        <div className="text-center mb-12">
-          <h1 className="text-4xl sm:text-5xl font-extrabold text-blue-900 leading-tight tracking-tight">
-            E-Invoice Decoder & Viewer
-          </h1>
-          <p className="mt-3 text-lg text-gray-600 max-w-2xl mx-auto">
-            Paste your Signed Invoice and QR Code JWTs to decode and view the data.
-          </p>
-        </div>
-
-        {/* JWT Input Form */}
-        <div className="bg-white rounded-xl shadow-2xl p-6 mb-8">
-          <h2 className="text-2xl font-bold mb-4 text-blue-800">Enter JWTs</h2>
-          <form onSubmit={handleDecode} className="space-y-4">
-            <div>
-              <label className="block text-sm font-medium text-gray-700">Signed Invoice JWT</label>
-              <textarea
-                className="mt-1 w-full p-2 border border-gray-300 rounded-lg focus:ring-blue-500 focus:border-blue-500"
-                rows="4"
-                value={inputInvoiceJwt}
-                onChange={(e) => setInputInvoiceJwt(e.target.value)}
-                placeholder="Paste your Signed Invoice JWT here"
-              />
-            </div>
-            <div>
-              <label className="block text-sm font-medium text-gray-700">Signed QR Code JWT</label>
-              <textarea
-                className="mt-1 w-full p-2 border border-gray-300 rounded-lg focus:ring-blue-500 focus:border-blue-500"
-                rows="4"
-                value={inputQrCodeJwt}
-                onChange={(e) => setInputQrCodeJwt(e.target.value)}
-                placeholder="Paste your Signed QR Code JWT here"
-              />
-            </div>
-            <button
-              type="submit"
-              className="w-full bg-blue-500 hover:bg-blue-600 text-white font-bold py-2 px-4 rounded-lg transition duration-200 disabled:opacity-50"
-              disabled={loading || (!inputInvoiceJwt && !inputQrCodeJwt)}
-            >
-              {loading ? 'Decoding...' : 'Decode JWTs'}
-            </button>
-          </form>
-          {error && <p className="mt-4 text-red-600 text-sm">{error}</p>}
-        </div>
-
-        {/* Loading State */}
-        {loading && (
-          <div className="text-center text-lg text-gray-600 py-10">
-            Decoding JWTs...
-          </div>
-        )}
-
-        {/* Decoded Data Display */}
-        {!loading && (invoiceData || qrCodeData) && (
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
-            {/* Signed Invoice Section */}
-            {invoiceData && (
-              <div className="bg-white rounded-xl shadow-2xl overflow-hidden p-6 sm:p-8 transform transition-transform hover:scale-[1.01]">
-                <h2 className="text-3xl font-bold mb-4 text-blue-800 border-b-2 border-blue-200 pb-2">Signed Invoice Data</h2>
-                <div className="space-y-6">
-                  <div className="bg-blue-50 p-4 rounded-lg">
-                    <h3 className="text-lg font-semibold text-blue-700">Document Details</h3>
-                    <p className="text-sm mt-1"><span className="font-medium">Invoice No:</span> {invoiceData.DocDtls?.No || 'N/A'}</p>
-                    <p className="text-sm"><span className="font-medium">Invoice Date:</span> {invoiceData.DocDtls?.Dt || 'N/A'}</p>
-                    <p className="text-sm"><span className="font-medium">Invoice Type:</span> {invoiceData.DocDtls?.Typ || 'N/A'}</p>
-                  </div>
-                  <div className="bg-green-50 p-4 rounded-lg">
-                    <h3 className="text-lg font-semibold text-green-700">Parties</h3>
-                    <div className="flex flex-col sm:flex-row justify-between mt-2">
-                      <div className="w-full sm:w-1/2 pr-2">
-                        <p className="text-sm font-medium text-gray-500">Seller</p>
-                        <p className="text-sm"><span className="font-medium">Name:</span> {invoiceData.SellerDtls?.LglNm || 'N/A'}</p>
-                        <p className="text-sm"><span className="font-medium">GSTIN:</span> {invoiceData.SellerDtls?.Gstin || 'N/A'}</p>
-                        <p className="text-sm"><span className="font-medium">Phone:</span> {invoiceData.SellerDtls?.Ph || 'N/A'}</p>
-                      </div>
-                      <div className="w-full sm:w-1/2 pl-2 mt-4 sm:mt-0 border-t sm:border-t-0 sm:border-l border-gray-200 pt-4 sm:pt-0">
-                        <p className="text-sm font-medium text-gray-500">Buyer</p>
-                        <p className="text-sm"><span className="font-medium">Name:</span> {invoiceData.BuyerDtls?.LglNm || 'N/A'}</p>
-                        <p className="text-sm"><span className="font-medium">GSTIN:</span> {invoiceData.BuyerDtls?.Gstin || 'N/A'}</p>
-                        <p className="text-sm"><span className="font-medium">Phone:</span> {invoiceData.BuyerDtls?.Ph || 'N/A'}</p>
-                      </div>
-                    </div>
-                  </div>
-                  <div className="bg-yellow-50 p-4 rounded-lg">
-                    <h3 className="text-lg font-semibold text-yellow-700">Items</h3>
-                    <div className="space-y-4 mt-2">
-                      {invoiceData.ItemList?.map((item, index) => (
-                        <div key={index} className="border-b last:border-b-0 pb-2">
-                          <p className="text-sm font-medium text-gray-700">{item.PrdDesc || 'N/A'}</p>
-                          <p className="text-xs text-gray-500"><span className="font-medium">HSN:</span> {item.HsnCd || 'N/A'} | <span className="font-medium">Qty:</span> {item.Qty || 'N/A'} {item.Unit || ''}</p>
-                          <p className="text-xs text-gray-500"><span className="font-medium">Price:</span> ₹{(item.UnitPrice || 0).toFixed(2)} | <span className="font-medium">Total:</span> ₹{(item.TotAmt || 0).toFixed(2)}</p>
-                        </div>
-                      )) || <p className="text-sm text-gray-500">No items available</p>}
-                    </div>
-                  </div>
-                  <div className="bg-red-50 p-4 rounded-lg">
-                    <h3 className="text-lg font-semibold text-red-700">Summary</h3>
-                    <p className="text-sm"><span className="font-medium">Taxable Value:</span> ₹{(invoiceData.ValDtls?.AssVal || 0).toFixed(2)}</p>
-                    <p className="text-sm"><span className="font-medium">Total IGST:</span> ₹{(invoiceData.ValDtls?.IgstVal || 0).toFixed(2)}</p>
-                    <p className="text-sm"><span className="font-medium">Total Invoice Value:</span> ₹{(invoiceData.ValDtls?.TotInvVal || 0).toFixed(2)}</p>
-                  </div>
-                  <div className="mt-6">
-                    <h3 className="text-xl font-semibold mb-2 text-gray-700">Raw JSON Payload</h3>
-                    <pre className="bg-gray-100 p-4 rounded-lg text-xs md:text-sm overflow-auto max-h-96 whitespace-pre-wrap font-mono">
-                      {JSON.stringify(invoiceData, null, 2)}
-                    </pre>
-                    <button
-                      onClick={() => copyToClipboard(JSON.stringify(invoiceData, null, 2))}
-                      className="mt-4 w-full bg-blue-500 hover:bg-blue-600 text-white font-bold py-2 px-4 rounded-lg transition duration-200"
-                    >
-                      Copy to Clipboard
-                    </button>
-                  </div>
-                </div>
+  // Render content based on mode
+  const renderContent = () => {
+    if (currentMode === 'decoder') {
+      return (
+        <div className="space-y-8">
+          <div className="bg-white rounded-xl shadow-2xl p-6">
+            <h2 className="text-2xl font-bold mb-4 text-blue-800">Enter JWTs</h2>
+            <form onSubmit={handleDecodeSubmit} className="space-y-4">
+              <div>
+                <label className="block text-sm font-medium text-gray-700">Signed Invoice JWT</label>
+                <textarea
+                  id="invoice-jwt"
+                  className="mt-1 w-full p-2 border border-gray-300 rounded-lg focus:ring-blue-500 focus:border-blue-500"
+                  rows="4"
+                  placeholder="Paste your Signed Invoice JWT here"
+                  value={invoiceJwt}
+                  onChange={(e) => setInvoiceJwt(e.target.value)}
+                />
               </div>
-            )}
-
-            {/* Signed QR Code Section */}
-            {qrCodeData && (
-              <div className="bg-white rounded-xl shadow-2xl overflow-hidden p-6 sm:p-8 transform transition-transform hover:scale-[1.01]">
-                <h2 className="text-3xl font-bold mb-4 text-emerald-800 border-b-2 border-emerald-200 pb-2">Signed QR Code Data</h2>
-                <div className="space-y-6">
-                  <div className="bg-emerald-50 p-4 rounded-lg">
-                    <h3 className="text-lg font-semibold text-emerald-700">Summary</h3>
-                    <p className="text-sm mt-1"><span className="font-medium">Seller GSTIN:</span> {qrCodeData.SellerGstin || 'N/A'}</p>
-                    <p className="text-sm"><span className="font-medium">Buyer GSTIN:</span> {qrCodeData.BuyerGstin || 'N/A'}</p>
-                    <p className="text-sm"><span className="font-medium">Invoice No:</span> {qrCodeData.DocNo || 'N/A'}</p>
-                    <p className="text-sm"><span className="font-medium">Invoice Date:</span> {qrCodeData.DocDt || 'N/A'}</p>
-                    <p className="text-sm"><span className="font-medium">Total Invoice Value:</span> ₹{(qrCodeData.TotInvVal || 0).toFixed(2)}</p>
-                  </div>
-                  {/* QR Code Display */}
+              <div>
+                <label className="block text-sm font-medium text-gray-700">Signed QR Code JWT</label>
+                <textarea
+                  id="qrcode-jwt"
+                  className="mt-1 w-full p-2 border border-gray-300 rounded-lg focus:ring-blue-500 focus:border-blue-500"
+                  rows="4"
+                  placeholder="Paste your Signed QR Code JWT here"
+                  value={qrcodeJwt}
+                  onChange={(e) => setQrcodeJwt(e.target.value)}
+                />
+              </div>
+              <button
+                type="submit"
+                className="w-full bg-blue-500 hover:bg-blue-600 text-white font-bold py-2 px-4 rounded-lg transition duration-200 disabled:opacity-50"
+                disabled={loading}
+              >
+                {loading ? 'Decoding...' : 'Decode JWTs'}
+              </button>
+            </form>
+            {error && <p className="mt-4 text-red-600 text-sm">{error}</p>}
+          </div>
+          {decodedInvoiceData || decodedQrCodeData ? (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-8">
+              {decodedInvoiceData && (
+                <div className="bg-white rounded-xl shadow-2xl p-6 sm:p-8 transform transition-transform hover:scale-[1.01] flex-1">
+                  <h2 className="text-3xl font-bold mb-4 text-blue-800 border-b-2 border-blue-200 pb-2">Signed Invoice Data</h2>
+                  <pre className="bg-gray-100 p-4 rounded-lg text-xs md:text-sm overflow-auto max-h-96 whitespace-pre-wrap font-mono">
+                    {JSON.stringify(decodedInvoiceData, null, 2)}
+                  </pre>
+                  <button
+                    onClick={() => copyToClipboard(JSON.stringify(decodedInvoiceData, null, 2))}
+                    className="mt-4 w-full bg-blue-500 hover:bg-blue-600 text-white font-bold py-2 px-4 rounded-lg transition duration-200"
+                  >
+                    Copy to Clipboard
+                  </button>
+                </div>
+              )}
+              {decodedQrCodeData && (
+                <div className="bg-white rounded-xl shadow-2xl p-6 sm:p-8 transform transition-transform hover:scale-[1.01] flex-1">
+                  <h2 className="text-3xl font-bold mb-4 text-emerald-800 border-b-2 border-emerald-200 pb-2">Signed QR Code Data</h2>
                   <div className="bg-gray-100 p-4 rounded-lg text-center">
                     <h3 className="text-lg font-semibold text-gray-700 mb-2">Generated QR Code</h3>
-                    <QRCodeSVG
-                      value={inputQrCodeJwt} // Use the raw JWT to generate the QR code
-                      size={256} // Size of the QR code in pixels
-                      level="H" // Error correction level (H is high)
-                      includeMargin={true}
-                      className="mx-auto"
-                    />
-                    <p className="text-sm text-gray-500 mt-2">Scan this QR code to verify the data.</p>
+                    <div id="qrcode-container" className="flex justify-center items-center"></div>
                   </div>
-                  <div className="mt-6">
-                    <h3 className="text-xl font-semibold mb-2 text-gray-700">Raw JSON Payload</h3>
-                    <pre className="bg-gray-100 p-4 rounded-lg text-xs md:text-sm overflow-auto max-h-96 whitespace-pre-wrap font-mono">
-                      {JSON.stringify(qrCodeData, null, 2)}
-                    </pre>
-                    <button
-                      onClick={() => copyToClipboard(JSON.stringify(qrCodeData, null, 2))}
-                      className="mt-4 w-full bg-emerald-500 hover:bg-emerald-600 text-white font-bold py-2 px-4 rounded-lg transition duration-200"
-                    >
-                      Copy to Clipboard
-                    </button>
-                  </div>
+                  <pre className="bg-gray-100 p-4 rounded-lg text-xs md:text-sm overflow-auto max-h-96 whitespace-pre-wrap font-mono mt-4">
+                    {JSON.stringify(decodedQrCodeData, null, 2)}
+                  </pre>
+                  <button
+                    onClick={() => copyToClipboard(JSON.stringify(decodedQrCodeData, null, 2))}
+                    className="mt-4 w-full bg-emerald-500 hover:bg-emerald-600 text-white font-bold py-2 px-4 rounded-lg transition duration-200"
+                  >
+                    Copy to Clipboard
+                  </button>
                 </div>
-              </div>
-            )}
-          </div>
-        )}
+              )}
+            </div>
+          ) : (
+            <div className="text-center text-gray-500 mt-10">
+              Enter JWTs above to decode and view data here.
+            </div>
+          )}
+        </div>
+      );
+    } else if (currentMode === 'template') {
+      // Default data if no decoded data is available
+      const defaultData = {
+        SellerGstin: '36AALCC6633K005',
+        BuyerGstin: 'URP',
+        DocNo: 'DOC/042989888',
+        DocTyp: 'INV',
+        DocDt: '25/08/2025',
+        TotInvVal: 106200,
+        ItemCnt: 1,
+        MainHsnCode: '1001',
+        Irn: '5187589e7e0aca3d6feb0fc3d1e6e617f32c3db939683811cab6e35b016cacf8',
+        IrnDt: '2025-08-26 17:07:41',
+        AddlDocDtls: [],
+        ExpDtls: {},
+      };
+      const templateData = decodedQrCodeData || defaultData;
 
-        {/* Copied Message */}
-        {copiedMessage && (
-          <div className="fixed bottom-4 left-1/2 -translate-x-1/2 bg-gray-900 text-white px-4 py-2 rounded-lg shadow-lg transition-opacity duration-300">
-            {copiedMessage}
+      // Calculate Taxable Value and Total Tax (using GST rate from JSON if available)
+      const gstRate = decodedQrCodeData?.ItemList?.[0]?.GstRt ? decodedQrCodeData.ItemList[0].GstRt / 100 : 0.18;
+      const taxableValue = templateData.TotInvVal / (1 + gstRate);
+      const totalTax = templateData.TotInvVal - taxableValue;
+
+      // Dynamically extract item quantities and details from ItemList
+      const itemList = decodedQrCodeData?.ItemList || [
+        {
+          Qty: 101,
+          PrdDesc: 'Rice',
+          HsnCd: '1001',
+          TotAmt: taxableValue,
+        },
+      ];
+      const items = itemList.map((item) => ({
+        quantity: item.Qty || 0,
+        description: item.PrdDesc || 'Unknown Item',
+        hsnCode: item.HsnCd || templateData.MainHsnCode,
+        totalAmount: item.TotAmt || taxableValue / itemList.length,
+      }));
+
+      // Calculate total quantity and unit price
+      const totalQuantity = items.reduce((sum, item) => sum + item.quantity, 0);
+      const unitPrice = totalQuantity > 0 ? taxableValue / totalQuantity : 0;
+
+      return (
+        <div className="bg-white rounded-xl shadow-2xl p-8 mb-8">
+          <div className="flex flex-col md:flex-row md:justify-between md:items-center mb-8">
+            <div className="mb-4 md:mb-0">
+              <img
+                src="https://placehold.co/150x50/e0e7ff/3f51b5?text=Company+Logo"
+                alt="Company Logo"
+                className="h-12 rounded-lg"
+              />
+            </div>
+            <div className="text-left md:text-right">
+              <h2 className="text-3xl font-extrabold text-blue-800">TAX INVOICE</h2>
+              <p className="text-sm font-semibold text-gray-500">DECODED E-INVOICE VIEW</p>
+            </div>
           </div>
-        )}
+          <div className="flex flex-col md:flex-row md:space-x-8">
+            <div className="flex-1 space-y-8">
+              <div className="border rounded-lg p-4 bg-gray-50">
+                <h3 className="text-lg font-bold text-gray-700 mb-2">Supplier Details</h3>
+                <p className="text-sm">
+                  <span className="font-semibold text-gray-600">Name:</span> NIC company pvt ltd
+                </p>
+                <p className="text-sm">
+                  <span className="font-semibold text-gray-600">GSTIN:</span> {templateData.SellerGstin}
+                </p>
+                <p className="text-sm">
+                  <span className="font-semibold text-gray-600">Address:</span> 5th block, kuvempu layout
+                </p>
+                <p className="text-sm">
+                  <span className="font-semibold text-gray-600">Place:</span> HYDERABAD
+                </p>
+                <p className="text-sm">
+                  <span className="font-semibold text-gray-600">State:</span> 36 |{' '}
+                  <span className="font-semibold text-gray-600">PIN:</span> 500001
+                </p>
+              </div>
+              <div className="border rounded-lg p-4 bg-gray-50">
+                <h3 className="text-lg font-bold text-gray-700 mb-2">Recipient Details</h3>
+                <p className="text-sm">
+                  <span className="font-semibold text-gray-600">Name:</span> XYZ company pvt ltd
+                </p>
+                <p className="text-sm">
+                  <span className="font-semibold text-gray-600">GSTIN:</span> {templateData.BuyerGstin}
+                </p>
+                <p className="text-sm">
+                  <span className="font-semibold text-gray-600">Address:</span> PO Box 12345, Dubai Main Road
+                </p>
+                <p className="text-sm">
+                  <span className="font-semibold text-gray-600">Place:</span> DUBAI
+                </p>
+                <p className="text-sm">
+                  <span className="font-semibold text-gray-600">State:</span> 96 |{' '}
+                  <span className="font-semibold text-gray-600">PIN:</span> 999999
+                </p>
+              </div>
+            </div>
+            <div className="flex-1 space-y-8 mt-8 md:mt-0">
+              <div className="border rounded-lg p-4 bg-gray-50">
+                <h3 className="text-lg font-bold text-gray-700 mb-2">Invoice Details</h3>
+                <p className="text-sm">
+                  <span className="font-semibold text-gray-600">Invoice No:</span> {templateData.DocNo}
+                </p>
+                <p className="text-sm">
+                  <span className="font-semibold text-gray-600">Invoice Date:</span> {templateData.DocDt}
+                </p>
+                <p className="text-sm">
+                  <span className="font-semibold text-gray-600">Type:</span> {templateData.DocTyp}
+                </p>
+              </div>
+              <div className="border rounded-lg p-4 bg-gray-50">
+                <h3 className="text-lg font-bold text-gray-700 mb-2">IRN Details</h3>
+                <p className="text-sm">
+                  <span className="font-semibold text-gray-600">IRN:</span>{' '}
+                  <span className="break-all">{templateData.Irn}</span>
+                </p>
+                <p className="text-sm">
+                  <span className="font-semibold text-gray-600">IRN Date:</span> {templateData.IrnDt}
+                </p>
+              </div>
+              <div className="border rounded-lg p-4 bg-gray-50 text-center flex flex-col items-center">
+                <h3 className="text-lg font-bold text-gray-700 mb-2">QR Code (Example)</h3>
+                <div id="template-qrcode-container" className="flex justify-center items-center"></div>
+                <p className="text-xs text-gray-500 mt-2">Sample QR code based on decoded data</p>
+              </div>
+            </div>
+          </div>
+          <div className="border rounded-lg p-4 bg-gray-50 my-8">
+            <h3 className="text-lg font-bold text-gray-700 mb-2">Item Details</h3>
+            <div className="overflow-x-auto">
+              <table className="min-w-full divide-y divide-gray-200">
+                <thead className="bg-gray-100">
+                  <tr>
+                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                      HSN
+                    </th>
+                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                      Description
+                    </th>
+                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                      Qty
+                    </th>
+                    <th className="px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">
+                      Total Amount
+                    </th>
+                  </tr>
+                </thead>
+                <tbody className="bg-white divide-y divide-gray-200">
+                  {items.map((item, index) => (
+                    <tr key={index}>
+                      <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">{item.hsnCode}</td>
+                      <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">{item.description}</td>
+                      <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-500">
+                        {item.quantity.toFixed(3)} PCS
+                      </td>
+                      <td className="px-6 py-4 whitespace-nowrap text-sm text-gray-900">
+                        ₹{item.totalAmount.toFixed(2)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+          <div className="border rounded-lg p-4 bg-gray-50">
+            <h3 className="text-lg font-bold text-gray-700 mb-2">Value Summary</h3>
+            <div className="text-sm">
+              <p className="flex justify-between">
+                <span className="font-semibold text-gray-600">Taxable Value:</span>{' '}
+                <span>₹{taxableValue.toFixed(2)}</span>
+              </p>
+              <p className="flex justify-between">
+                <span className="font-semibold text-gray-600">Total Tax:</span>{' '}
+                <span>₹{totalTax.toFixed(2)}</span>
+              </p>
+              <div className="border-t border-gray-300 my-2"></div>
+              <p className="flex justify-between text-lg font-bold text-blue-800">
+                <span className="font-semibold text-gray-600">Total Invoice Value:</span>{' '}
+                <span>₹{templateData.TotInvVal.toFixed(2)}</span>
+              </p>
+            </div>
+          </div>
+        </div>
+      );
+    }
+  };
+
+  // UseEffect for QR code generation in Template mode
+  useEffect(() => {
+    if (currentMode === 'template' && decodedQrCodeData) {
+      generateQRCode('template-qrcode-container', decodedQrCodeData);
+    } else if (currentMode === 'template') {
+      generateQRCode('template-qrcode-container', {
+        SellerGstin: '36AALCC6633K005',
+        BuyerGstin: 'URP',
+        DocNo: 'DOC/042989888',
+        DocTyp: 'INV',
+        DocDt: '25/08/2025',
+        TotInvVal: 106200,
+        ItemCnt: 1,
+        MainHsnCode: '1001',
+        Irn: '5187589e7e0aca3d6feb0fc3d1e6e617f32c3db939683811cab6e35b016cacf8',
+        IrnDt: '2025-08-26 17:07:41',
+      });
+    }
+  }, [currentMode, decodedQrCodeData]);
+
+  return (
+    <div className="min-h-screen bg-gray-100 p-4 sm:p-8 font-sans antialiased text-gray-800">
+      <div className="max-w-7xl mx-auto">
+        <header className="mb-8 text-center">
+          <h1 className="text-4xl font-extrabold text-blue-900 mb-2">E-Invoice Decoder & Viewer</h1>
+          <p className="text-xl text-gray-600">Decode and Explore E-Invoice Data</p>
+        </header>
+        <div className="flex justify-center space-x-4 mb-8">
+          <button
+            onClick={() => setCurrentMode('decoder')}
+            className={`py-2 px-6 rounded-full text-sm font-medium transition-colors duration-200 ${currentMode === 'decoder' ? 'bg-blue-500 text-white shadow-lg' : 'bg-gray-200 text-gray-700 hover:bg-gray-300'}`}
+          >
+            Decoder Mode
+          </button>
+          <button
+            onClick={() => setCurrentMode('template')}
+            className={`py-2 px-6 rounded-full text-sm font-medium transition-colors duration-200 ${currentMode === 'template' ? 'bg-blue-500 text-white shadow-lg' : 'bg-gray-200 text-gray-700 hover:bg-gray-300'}`}
+          >
+            Template View
+          </button>
+        </div>
+        {renderContent()}
       </div>
     </div>
   );
